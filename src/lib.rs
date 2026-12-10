@@ -84,6 +84,7 @@ fn try_derive(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     } = RmEnum::from_derive_input(&input)?;
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
     let mut reverse_map = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut direct_map = BTreeMap::<_, BTreeSet<_>>::new();
     for RmVariant {
         ident,
         attr: RmVariantAttr { mut from },
@@ -91,18 +92,36 @@ fn try_derive(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     {
         from.append(&mut all.clone());
         for from in from {
-            reverse_map.entry(from).or_default().insert(ident.clone());
+            reverse_map
+                .entry(from.clone())
+                .or_default()
+                .insert(ident.clone());
+            direct_map.entry(ident.clone()).or_default().insert(from);
         }
     }
-    let arms = reverse_map.into_iter().map(|(from, to)| {
+    let reverse_arms = reverse_map.into_iter().map(|(from, to)| {
         let to = to.into_iter().map(|to| quote! { #ident::#to });
         quote! { Self::#from => &[#(#to,)*], }
+    });
+    let direct_arms = direct_map.into_iter().map(|(to, from)| {
+        let from = from.into_iter().map(|from| quote! { #from_enum::#from });
+        quote! { Self::#to => &[#(#from,)*], }
     });
     let output = quote! {
         impl #impl_generics ::core::convert::AsRef<[#ident #ty_generics]> for #from_enum #where_clause {
             fn as_ref(&self) -> &[#ident #ty_generics] {
                 match self {
-                    #(#arms)*
+                    #(#reverse_arms)*
+                    #[allow(unreachable)]
+                    _ => &[],
+                }
+            }
+        }
+
+        impl #impl_generics ::core::convert::AsRef<[#from_enum]> for #ident #ty_generics #where_clause {
+            fn as_ref(&self) -> &[#from_enum] {
+                match self {
+                    #(#direct_arms)*
                     #[allow(unreachable)]
                     _ => &[],
                 }
